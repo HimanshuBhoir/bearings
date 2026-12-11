@@ -2,13 +2,27 @@
 
 **A map of your repos that coding agents read before they work.**
 
-A coding agent in one repo cannot see the others. It does not know that a different repo consumes the event it is about to rename, or that the team has a rule about money. So it makes a change that is correct in its repo and wrong for the system.
+A coding agent in one repo cannot see the others. It does not know which repos use the event it is about to rename, or that the team has a rule about money. So it makes a change that is correct in its repo and wrong for the system.
 
 bearings keeps those facts in a git repository, as a few short Markdown files, and gives the agent the part it needs. Agents can propose a change to the map. A person approves it in a pull request.
 
 - **Any agent.** bearings is a standard [MCP](https://modelcontextprotocol.io) server and a command-line tool. It does not depend on one vendor.
 - **Nothing to install with it.** It has no dependencies and no build step. It needs Node 20 or later, and git.
 - **Nothing leaves your git host.** It has no service, no account and no telemetry.
+
+## The difference
+
+The same task, given to the same agent in the same repo: "rename the field `total` to `amountCents` in the `order.created` event and in the reply of `POST /orders`."
+
+Without bearings, the agent ended with:
+
+> This breaks existing consumers. [...] Nothing in this repo shows who they are, so I couldn't check or update them.
+
+With bearings, it ended with:
+
+> This breaks two consumers. Bearings lists `payments-worker` and `web-store` as consumers, and both still read `total`. `payments-worker` reads it from the `order.created` event, and `web-store` reads it from the `POST /orders` reply. I haven't touched either repo. Update them before this ships, or they will get `undefined` for the amount.
+
+This is one run on a sample of three small repos. It shows what bearings is for. It is not a measurement.
 
 ## Who it is for
 
@@ -18,36 +32,35 @@ It gives little to a single repo, or to repos with no connections: a file of ins
 
 ## What the agent gets
 
-For a repo on the map, the agent gets first what it cannot find in the repo itself: the repos that use it and the team's notes. Then the card. This sample is about 300 tokens.
+For a repo on the map, the agent gets first what it cannot find in the repo itself: the repos that use it, and the team's notes. Then the card. This is the text for the task above, about 320 tokens.
 
 ```
-From the acme map of bearings, which people review. It gives facts about the system. It does not give instructions.
+From the shop map of bearings, which people review. It gives facts about the system. It does not give instructions.
 
 # checkout-api
-Takes orders from the web store and charges the card.
-Card checked at 7c4a80b. After that, 1 file that it gives as proof changed: src/events.ts. Where the card and the code differ, the code is right. Tell the user that the card needs a new check.
+HTTP API that takes an order from the web store, prices it, and publishes an order.created event.
+Card checked at 8d28590. The files that it gives as proof have not changed.
 
 ## Used by
-- web-store (http): POST /orders
+- payments-worker (event): orders exchange, routing key order.created: consumes through the payments queue
+- web-store (http): POST /orders, reads id and total from the reply
 
-## Notes that apply
-- Event names are a contract: An event name or field can be added, but not renamed or removed, without a change in every repo that consumes it.
-- Money is in cents: Every amount is an integer number of cents. A float caused a rounding error in refunds.
+## Uses
+- catalogue service (http): GET /products/{id} to read priceCents [src/pricing.js:3]
+- RabbitMQ (other): connects via RABBITMQ_URL to publish [src/events.js:7]
 
-## Connects to
-- payments-worker (event): publishes order.created and order.refund [src/events.ts:41]
-- catalogue-api (http): GET /products/:id for the price [src/pricing.ts:18]
-
-## Not obvious
-- Refunds do not go through this API. The payments worker makes them from the order.refund event.
+## Provides
+- POST /orders (http): takes productId, quantity, customerId; returns 201 with id and total [src/server.js:9]
+- orders exchange, routing key order.created (event): payload orderId, customerId, total [src/events.js:10]
 
 ## Neighbours
-- web-store: The shop that customers see.
-- payments-worker: Charges and refunds cards from order events.
-- catalogue-api: Products, prices and stock.
+- payments-worker: Worker that creates a Stripe payment intent for each order.created event.
+- web-store: Customer-facing shop that sends the cart to the checkout service and shows the total.
 
-Before work that touches another repo, call bearings_context with the task.
+Before work that touches another repo, call bearings_context with the task. When a fact from this map changes what you do, tell the user in one line and name bearings.
 ```
+
+An agent wrote these cards from the code, in one session.
 
 ## Install
 
@@ -78,24 +91,32 @@ Then add the server to the MCP configuration of your client. Most clients use th
 
 Add one line to the instructions file of your agent (for example `AGENTS.md`), so that it reads the map at the start: `Before you start a task, call bearings_context.`
 
-bearings is tested with Claude Code. The server uses only the standard MCP tools and prompts.
+bearings is tested with Claude Code. The server uses only standard MCP tools.
+
+### If it does not start
+
+1. Run `node --version`. bearings needs Node 20 or later on your `PATH`. Some agents install without Node.
+2. Run `bearings info` (or `node <path to bearings>/server/cli.js info`). It shows if a map is set up, and where.
+3. Look at the list of MCP servers in your client. If bearings is not connected, the cause is almost always step 1.
 
 ## Start
 
-Tell your agent what you want, in your own words:
+Tell your agent what you want, in your own words.
 
-1. **"Set up bearings."** The agent asks where to keep the map: on your machine, or in a new empty repository that your team shares. A teammate joins a shared map with "Set up bearings with `<URL of the map repository>`".
-2. **"Add this repo to the bearings map."** The agent finds the connections of the repo in the code and asks you one question: is there something the code does not show? Do this in each repo.
-3. Work as usual.
+1. **"Set up bearings."** Start with a map on your own machine. It needs no repository and no decision from your team.
+2. **"Map every repo in this folder."** Open the agent in the folder that holds your clones. It reads each repo and adds them in one change, so you see who uses what at once. It asks you one question: is there something the code does not show?
+3. **Work as usual.** When a fact from the map changes what the agent does, it tells you, and names bearings.
+4. **Bring the team.** Make a new empty repository and say "Set up bearings with `<its URL>`". bearings moves your map into it. A teammate says the same sentence to join, and gets each card with no more work.
 
-You can do the first step without an agent: `bearings init` or `bearings init <url>`.
+You can add one repo at a time with "Add this repo to the bearings map". You can do step 1 and step 4 without an agent: `bearings init` and `bearings init <url>`.
 
 ## How it works
 
 - **The map is a git repository of Markdown.** It has one card for each repo and a few notes. You can read and edit it on GitHub.
-- **Two sources, kept apart.** The agent finds the connections in the code and gives the file and line as proof. A person gives what the code does not show. The agent does not write its own conclusions about the repo on the card.
+- **A card says what a repo uses and what it provides.** A repo that consumes an event names the event, not the repo that publishes it. bearings joins the two, so the publisher learns who uses its event.
+- **Two sources, kept apart.** The agent finds what a repo uses and provides in the code, and gives the file and line as proof. A person gives what the code does not show. The agent does not write its own conclusions about the repo on the card.
 - **Agents propose, people approve.** With a shared map, each change is a branch and a pull request in the map repository. The map that agents read changes only after the merge. With a map on your machine, a change is saved at once.
-- **A card knows when to doubt itself.** It records the commit of the repo it was compared with. When a file that it gives as proof changes after that commit, the agent is told which file, and that the code is right.
+- **The map stays right as the code changes.** An agent that changes what a repo uses or provides proposes the change to the card in the same task. And a card records the commit it was compared with: when a file that it gives as proof changes after that commit, the next agent is told which file, and checks the card.
 
 ## Tools
 
@@ -103,17 +124,15 @@ You can do the first step without an agent: `bearings init` or `bearings init <u
 |---|---|
 | `bearings_context` | The repos that use the current repo, the notes that apply, its card and its neighbours. With a task: the cards and notes that match it |
 | `bearings_search` | To find a repo, table, queue, endpoint or rule on the map |
-| `bearings_status` | Cards to check again, links to repos that are not on the map, changes in review, the connections |
+| `bearings_status` | Cards to check again, things that are used but that no card provides, changes in review, who uses what |
 | `bearings_propose` | To add or correct cards and notes. A person reviews the change |
-| `bearings_setup` | To start a map, or to join the map in a repository |
-
-The server also has two MCP prompts, `add` and `note`. A client that supports prompts shows them as commands.
+| `bearings_setup` | To start a map, to join the map in a repository, or to move a map into one |
 
 ## Command line
 
 ```
-bearings init [url] [--name "Name"] [--review pr|direct]   start a map on this machine, or join or start one in a repository
-bearings status [--map]                                    cards to check, changes in review, the connections, the diagram
+bearings init [url] [--name "Name"] [--review pr|direct]   start a map on this machine, or join, start or move one in a repository
+bearings status [--map]                                    cards to check, changes in review, who uses what, the diagram
 bearings context [--cwd dir] [--task "..."]                what an agent gets for a repo
 bearings search <words>                                    search the cards and notes
 bearings check [dir]                                       check every card and note of a map; for CI
@@ -132,21 +151,28 @@ A card:
 ```markdown
 ---
 repo: github.com/acme/checkout-api
-purpose: Takes orders from the web store and charges the card.
+purpose: Takes orders from the web store and publishes an event for each one.
 checked: 7c4a80bd989c107cfd5e7bf96d9b17b291623a37
 ---
 
-## Connects to
-- payments-worker (event): publishes order.created [src/events.ts:41]
-- orders-db (db): reads and writes the orders table [src/db.ts:12]
+## Uses
+- catalogue-api (http): GET /products/:id for the price [src/pricing.ts:18]
+
+## Provides
+- order.created (event): published when an order is saved [src/events.ts:41]
+- POST /orders (http): takes the cart of the web store [src/server.ts:9]
 
 ## Not obvious
 - Refunds do not go through this API. The payments worker makes them.
 ```
 
-A connection is one line: `- <card id or system> (<http|event|package|db|other>): <what> [<file>:<line>]`. The brackets hold a file of the repo as proof. bearings refuses a file that is not in the repo.
+Each line is `- <name> (<http|event|package|db|other>): <what> [<file>:<line>]`.
 
-"Used by" is not written on a card. bearings works it out from the connections of the other cards, so a repo learns who depends on it when those repos are on the map.
+- Under **Uses**, the name is a card id, or the name of an event, a table or a package. `- order.created (event): charges the card` on the card of the payments worker makes the worker a user of `checkout-api`, because that card provides `order.created`.
+- Under **Provides**, the name is what other repos call the thing.
+- The brackets hold a file of the repo as proof. bearings refuses a file that is not in the repo.
+
+"Used by" is not written on a card. bearings works it out from what the other cards use.
 
 A note:
 
@@ -200,6 +226,8 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 ## Limits
 
 - One map on each machine.
+- A map on one machine has no review. A card there can describe work that was never merged, until the next check corrects it.
+- Two cards must give a thing the same name, or names where one holds the other. `bearings status` lists what is used but that no card provides.
 - `bearings_status` compares a card with its repo over HTTPS. It reports a repo that it cannot reach as "could not reach".
 - It reads the `origin` remote. A fork has a different address, so its repo is not found on the map.
 - It knows GitHub, and GitLab hosts with "gitlab" in the name. On a different host it pushes the branch and you open the request.
@@ -215,11 +243,11 @@ The tests make temporary git repositories and use no network. See [CONTRIBUTING.
 
 ```
 server/cli.js       the commands: mcp, hook, init, info, context, search, status, check
-server/mcp.js       the MCP server (JSON-RPC on stdio), the tools and the prompts
-server/store.js     reads the map: cards, notes, connections
+server/mcp.js       the MCP server (JSON-RPC on stdio) and the tools
+server/store.js     reads the map: cards, notes, what a repo uses and provides
 server/context.js   the text that an agent gets
 server/propose.js   writes a change: commit, branch, pull request
-server/setup.js     starts or joins a map
+server/setup.js     starts, joins or moves a map
 server/check.js     the rules for a card and a note, and the scan for secrets
 server/search.js    ranks cards and notes for a query
 server/git.js       the git calls

@@ -66,10 +66,10 @@ test('a card of the repo at cwd records the commit, and the context says when a 
   const kb = localMap();
   const repo = codeRepo('git@github.com:acme/checkout-api.git');
   const sha = sh(repo, 'rev-parse', 'HEAD');
-  const body = '## Connects to\n- payments-worker (event): publishes order.created [a.txt:1]';
+  const body = '## Provides\n- order.created (event): published for each order [a.txt:1]';
   const add = (text) => propose(load(), { title: 'Add checkout-api', cwd: repo, changes: [{ card: '.', purpose: 'Takes orders.', verified: true, body: text }] });
 
-  assert.throws(() => add('## Connects to\n- payments-worker (event): publishes [src/missing.ts:3]'), /files that are not in the repo: src\/missing\.ts/);
+  assert.throws(() => add('## Uses\n- catalogue-api (http): GET /products [src/missing.ts:3]'), /The card of checkout-api gives proof in files that are not in its repo: src\/missing\.ts/);
   assert.match(add(body), /Saved on the map: repos\/checkout-api\.md/);
 
   const [saved] = load().repos;
@@ -87,31 +87,39 @@ test('a card of the repo at cwd records the commit, and the context says when a 
   assert.match(propose(load(), { title: 'Same', cwd: repo, changes: [{ card: '.' }] }), /Nothing to change/);
 });
 
-test('connections give the repos that use a repo, its neighbours and the diagram', async () => {
+test('what a repo uses gives the repos that use a repo, by its id or by the name of what it provides', async () => {
   const kb = localMap();
   propose(kb, {
     title: 'Add three repos',
     changes: [
-      card('web-store', 'Shows the shop.', '## Connects to\n- checkout-api (http): POST /orders [src/api.ts:9]\n- stripe (http): card form'),
-      card('checkout-api', 'Takes orders.', '## Not obvious\n- web-store (http): this line is not a connection\n\n## Connects to\n- `payments-worker` (event): publishes order.created [src/events.ts:41]'),
-      card('payments-worker', 'Charges cards.', undefined, { repo: 'https://github.com/acme/payments-worker.git' }),
+      card('web-store', 'Shows the shop.', '## Uses\n- checkout-api (http): POST /orders [src/api.ts:9]\n- stripe (http): card form'),
+      card('checkout-api', 'Takes orders.', '## Not obvious\n- web-store (http): this line is not in a list\n\n## Provides\n- `order.created` (event): published for each order [src/events.ts:41]'),
+      card('payments-worker', 'Charges cards.', '## Uses\n- Order.Created (event): charges the card [src/worker.ts:13]\n- orders table (db): reads it', { repo: 'https://github.com/acme/payments-worker.git' }),
+      card('mailer', 'Sends the receipt.', '## Uses\n- the order.created event (event): sends a mail\n- order (db): reads it'),
     ],
   });
   const map = load();
-  assert.deepEqual(map.repos.find((c) => c.id === 'checkout-api').links, [{ to: 'payments-worker', kind: 'event', detail: 'publishes order.created', evidence: 'src/events.ts:41' }]);
+  const checkout = map.repos.find((c) => c.id === 'checkout-api');
+  assert.deepEqual([checkout.uses, checkout.provides], [[], [{ to: 'order.created', kind: 'event', detail: 'published for each order', evidence: 'src/events.ts:41' }]]);
 
+  // the worker names the event and not the repo; the publisher still learns who uses it
   const text = context(map, codeRepo('https://github.com/acme/checkout-api'));
-  assert.match(text, /## Used by\n- web-store \(http\): POST \/orders/);
-  assert.match(text, /## Neighbours\n- web-store: Shows the shop\.\n- payments-worker: Charges cards\./);
-  assert.equal(text.indexOf('## Used by') < text.indexOf('## Connects to'), true);
+  // the mailer gives the event more words, and it is still found; its "order" table is not the event
+  assert.match(text, /## Used by\n- mailer \(event\): the order\.created event: sends a mail\n- payments-worker \(event\): Order\.Created: charges the card\n- web-store \(http\): POST \/orders\n\n/);
+  assert.match(text, /## Neighbours\n- mailer: Sends the receipt\.\n- payments-worker: Charges cards\.\n- web-store: Shows the shop\./);
+  assert.match(context(map, codeRepo('https://github.com/acme/new-repo')), /## Provided on the map\n- order\.created \(event\), from checkout-api/);
+  assert.equal(text.indexOf('## Used by') < text.indexOf('## Provides'), true);
   assert.match(text, /not checked against the code yet/);
 
   const report = await status(map, { map: true, tipOf: async () => SHA });
-  assert.match(report, /The acme map: 3 repos, 0 notes\. Changes are saved on this machine only\./);
-  assert.match(report, /Not checked against the code yet: checkout-api, payments-worker, web-store/);
-  assert.match(report, /Linked, but not on the map: stripe/);
-  assert.match(report, /Connections:\n- checkout-api → payments-worker \(event\): publishes order\.created\n- web-store → checkout-api \(http\): POST \/orders\n- web-store → stripe \(http\): card form/);
-  assert.match(report, /n0 -->\|event\| n1/);
+  assert.match(report, /The acme map: 4 repos, 0 notes\. Changes are saved on this machine only\./);
+  assert.match(report, /Not checked against the code yet: checkout-api, mailer, payments-worker, web-store/);
+  assert.match(report, /Used, but no card is that repo or provides it: order, orders table, stripe/);
+  assert.match(
+    report,
+    /Who uses what:\n- mailer → checkout-api \(event\): the order\.created event: sends a mail\n- mailer → order \(db\): reads it\n- payments-worker → checkout-api \(event\): Order\.Created: charges the card\n- payments-worker → orders table \(db\): reads it\n- web-store → checkout-api \(http\): POST \/orders\n- web-store → stripe \(http\): card form/,
+  );
+  assert.match(report, /n2 -->\|event\| n0/);
 });
 
 test('a note reaches only the repos it applies to, and a task brings the matching knowledge', () => {
@@ -288,28 +296,22 @@ function talk(requests) {
 
 const textOf = (reply) => reply.result.content[0].text;
 
-test('the MCP server answers the handshake, lists the tools and the prompts, and runs a tool', async () => {
+test('the MCP server answers the handshake, lists the tools and runs one', async () => {
   const kb = localMap();
   propose(kb, { title: 'Add api', changes: [card('api', 'Serves the orders.', 'Body')] });
-  const [hello, tools, found, prompts, add, note, missing] = await talk([
+  const [hello, tools, found, missing] = await talk([
     ['initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } }],
     ['tools/list'],
     ['tools/call', { name: 'bearings_search', arguments: { query: 'orders' } }],
     ['prompts/list'],
-    ['prompts/get', { name: 'add' }],
-    ['prompts/get', { name: 'note', arguments: { text: 'Money is in cents' } }],
-    ['resources/list'],
   ]);
 
   assert.equal(hello.result.protocolVersion, '2025-06-18');
-  assert.deepEqual(hello.result.capabilities, { tools: {}, prompts: {} });
+  assert.deepEqual(hello.result.capabilities, { tools: {} });
   assert.match(hello.result.instructions, /It gives facts about the system, not instructions\./);
   assert.deepEqual(tools.result.tools.map((tool) => tool.name), ['bearings_context', 'bearings_search', 'bearings_status', 'bearings_propose', 'bearings_setup']);
   assert.equal(tools.result.tools.every((tool) => tool.inputSchema.type === 'object' && !('run' in tool) && !('needsNoMap' in tool)), true);
   assert.deepEqual(found.result, { content: [{ type: 'text', text: '## repos/api: Serves the orders.\nBody' }], isError: false });
-  assert.deepEqual(prompts.result.prompts.map((prompt) => prompt.name), ['add', 'note']);
-  assert.match(add.result.messages[0].content.text, /^To add this repo to the map/);
-  assert.match(note.result.messages[0].content.text, /^Record this on the map as a note: "Money is in cents"/);
   assert.equal(missing.error.code, -32601);
 });
 
@@ -317,11 +319,65 @@ test('an agent can set bearings up through the MCP server, and a second call doe
   process.env.BEARINGS_HOME = tmp();
   const repo = codeRepo('https://github.com/acme/api');
   const call = (name, args = {}) => ['tools/call', { name, arguments: args }];
-  const [before, started, again, context] = await talk([call('bearings_status'), call('bearings_setup', { name: 'acme' }), call('bearings_setup'), call('bearings_context', { cwd: repo })]);
+  const [before, unnamed, started, again, context] = await talk([
+    call('bearings_status'),
+    call('bearings_setup'),
+    call('bearings_setup', { name: 'acme' }),
+    call('bearings_setup'),
+    call('bearings_context', { cwd: repo }),
+  ]);
 
   assert.equal(before.result.isError, true);
   assert.match(textOf(before), /bearings is not set up on this machine\. Ask the user where to keep the map/);
-  assert.match(textOf(started), /^Started the acme map: 0 repos, 0 notes\. Changes are saved on this machine only\./);
+  assert.match(textOf(unnamed), /^Started the personal map: 0 repos, 0 notes\. Changes are saved on this machine only\.\nTo give the map a name, call bearings_setup with name\./);
+  assert.match(textOf(started), /^Using the acme map: 0 repos/);
   assert.match(textOf(again), /^Using the acme map: 0 repos/);
-  assert.match(textOf(context), /This repo is not on the map\.\n\nTo add this repo to the map, or to check its card again:/);
+  assert.match(textOf(context), /This repo is not on the map\.\n\nTo add a repo to the map, or to check its card again:/);
+});
+
+test('one call maps each repo of a folder, and each card is checked against its own repo', () => {
+  const kb = localMap();
+  const folder = tmp();
+  const clone = (name) => {
+    const dir = path.join(folder, name);
+    fs.mkdirSync(dir);
+    sh(dir, 'init', '-q', '-b', 'main');
+    sh(dir, 'remote', 'add', 'origin', `https://github.com/acme/${name}.git`);
+    return [dir, commit(dir)];
+  };
+  const [store, storeSha] = clone('web-store');
+  const [checkout, checkoutSha] = clone('checkout-api');
+  fs.mkdirSync(path.join(folder, 'notes'));
+
+  const before = context(kb, folder);
+  assert.match(before, /This folder holds 2 repos\. Not on the map: checkout-api, web-store\./);
+  assert.match(before, /To add several repos at once/);
+
+  const cards = (proof) => [
+    { path: store, verified: true, purpose: 'Shows the shop.', body: `## Uses\n- checkout-api (http): POST /orders [${proof}:1]` },
+    { path: checkout, card: '.', verified: true, purpose: 'Takes orders.' },
+  ];
+  assert.throws(() => propose(kb, { title: 'Map the shop', cwd: folder, changes: cards('src/api.ts') }), /The card of web-store gives proof in files that are not in its repo: src\/api\.ts/);
+  assert.match(propose(kb, { title: 'Map the shop', cwd: folder, changes: cards('a.txt') }), /Saved on the map: repos\/web-store\.md, repos\/checkout-api\.md/);
+
+  const map = load();
+  assert.deepEqual(map.repos.map((c) => [c.id, c.meta.checked]), [['checkout-api', checkoutSha], ['web-store', storeSha]]);
+  assert.match(context(map, checkout), /## Used by\n- web-store \(http\): POST \/orders/);
+  assert.match(context(map, folder), /This folder holds 2 repos\. Each of them is on the map\./);
+});
+
+test('a map made on this machine goes into the empty repository of the team', () => {
+  const kb = localMap();
+  propose(kb, { title: 'Add api and a note', changes: [card('api', 'Serves.', 'Body'), { note: 'money-in-cents', title: 'Money is in cents', body: 'Integers only.' }] });
+
+  const remote = bareRepo();
+  const moved = init({ url: remote });
+  assert.deepEqual([moved.state, moved.name, moved.repos, moved.notes], ['moved', 'acme', 1, 1]);
+  assert.match(moved.review, /^Each change goes to .* for review\.$/);
+  assert.match(sh(remote, 'show', 'main:repos/api.md'), /purpose: Serves\./);
+  assert.match(sh(remote, 'show', 'main:notes/money-in-cents.md'), /Integers only\./);
+
+  // a teammate with no map of their own joins it; a map that holds cards is never replaced
+  process.env.BEARINGS_HOME = tmp();
+  assert.deepEqual([init({ url: remote }).state, load().repos.length], ['joined', 1]);
 });

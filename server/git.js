@@ -1,4 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
 
 const options = (cwd, timeout) => ({
@@ -39,6 +41,15 @@ export const repoKey = (url) =>
     .toLowerCase();
 
 export const originOf = (cwd) => tryGit(cwd, ['remote', 'get-url', 'origin']);
+
+// the origin of a clone, read from its config file: fast enough to look at each folder of a workspace
+export function originInConfig(dir) {
+  try {
+    return /\[remote "origin"\][^[]*?\burl\s*=\s*(\S+)/.exec(fs.readFileSync(path.join(dir, '.git', 'config'), 'utf8'))?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
 
 const tipOf = (cwd) => (ok(cwd, ['rev-parse', '--verify', '--quiet', 'origin/HEAD']) ? 'origin/HEAD' : 'HEAD');
 

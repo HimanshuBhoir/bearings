@@ -51,24 +51,26 @@ export const format = (meta, body) =>
 
 export const FORMAT = 1;
 
-const LINK = /^[-*]\s+`?([^\s`(]+)`?\s+\(([\w-]+)\):\s*(.*?)(?:\s*\[([^\]]*)\])?\s*$/;
+const LINK = /^[-*]\s+`?(.+?)`?\s+\(([\w-]+)\):\s*(.*?)(?:\s*\[([^\]]*)\])?\s*$/;
 
-// "- payments-worker (event): publishes order.created [src/events.ts:41]" under "## Connects to"
+// A card has two lists with one line format: "- <name> (<kind>): <what> [<file>:<line>]".
+// "## Uses" holds what the repo needs from others. "## Provides" holds what others can use from it.
 export function linksIn(body) {
-  const links = [];
-  let inside = false;
+  const lists = { uses: [], provides: [] };
+  let list = null;
   for (const line of body.split(/\r?\n/)) {
-    if (/^#{1,6}\s/.test(line)) inside = /^#{1,6}\s+connects to\s*$/i.test(line);
-    else if (inside) {
+    const heading = /^#{1,6}\s+(.*?)\s*$/.exec(line)?.[1].toLowerCase();
+    if (heading !== undefined) list = Object.hasOwn(lists, heading) ? lists[heading] : null;
+    else if (list) {
       const m = LINK.exec(line);
-      if (m) links.push({ to: m[1], kind: m[2], detail: m[3], evidence: m[4] ?? '' });
+      if (m) list.push({ to: m[1].trim(), kind: m[2], detail: m[3], evidence: m[4] ?? '' });
     }
   }
-  return links;
+  return lists;
 }
 
-// the files that the connections give as proof, without the line number
-export const citedFiles = (links) => [...new Set(links.map((link) => link.evidence.replace(/:[\d\s,-]+$/, '').trim()).filter(Boolean))];
+// the files that the lines of a card give as proof, without the line number
+export const citedFiles = ({ uses, provides }) => [...new Set([...uses, ...provides].map((line) => line.evidence.replace(/:[\d\s,-]+$/, '').trim()).filter(Boolean))];
 
 function read(dir, folder) {
   let names = [];
@@ -89,7 +91,7 @@ export function load(dir = mapDir()) {
     dir,
     name: settings.name ?? 'team',
     review: settings.review ?? 'pr',
-    repos: read(dir, 'repos').map((card) => ({ ...card, key: repoKey(card.meta.repo), links: linksIn(card.body) })),
+    repos: read(dir, 'repos').map((card) => ({ ...card, key: repoKey(card.meta.repo), ...linksIn(card.body) })),
     notes: read(dir, 'notes').map((note) => {
       const to = note.meta.applies_to ?? 'all';
       return { ...note, applies: to === 'all' ? null : to.split(',').map((id) => id.trim()).filter(Boolean) };
@@ -97,17 +99,31 @@ export function load(dir = mapDir()) {
   };
 }
 
-// a link can name a card by its id, by the repo URL, or by the repo name
-export function find(kb, name) {
+// two cards rarely give a thing the same words: "order.created" is "orders exchange, routing key order.created"
+function within(a, b) {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  const at = long.indexOf(short);
+  const edge = (char) => !char || !/[a-z0-9._-]/.test(char);
+  return short.length > 3 && at >= 0 && edge(long[at - 1]) && edge(long[at + short.length]);
+}
+
+// A "Uses" line names a card by its id, its repo URL or its repo name. Or it names something that a card provides:
+// a repo that consumes an event knows the name of the event, not the repo that publishes it.
+export function find(kb, name, kind) {
   const wanted = String(name).toLowerCase();
-  return kb.repos.find((card) => card.id === wanted || card.key === repoKey(name) || card.key.endsWith(`/${wanted}`));
+  const provides = (test) => kb.repos.find((card) => card.provides.some((own) => test(own.to.toLowerCase(), own.kind)));
+  return (
+    kb.repos.find((card) => card.id === wanted || card.key === repoKey(name) || card.key.endsWith(`/${wanted}`)) ??
+    provides((own) => own === wanted) ??
+    provides((own, ownKind) => ownKind === kind && within(own, wanted))
+  );
 }
 
 export const cardOf = (kb, origin) => (origin ? kb.repos.find((card) => card.key === repoKey(origin)) : undefined);
 
 export const usedBy = (kb, card) =>
   kb.repos.flatMap((other) =>
-    other === card ? [] : other.links.filter((link) => find(kb, link.to) === card).map((link) => ({ ...link, from: other.id })),
+    other === card ? [] : other.uses.filter((link) => find(kb, link.to, link.kind) === card).map((link) => ({ ...link, from: other.id })),
   );
 
 export const notesFor = (kb, card) => kb.notes.filter((note) => !note.applies || (card && note.applies.includes(card.id)));

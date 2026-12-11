@@ -5,7 +5,7 @@ A map of repos that coding agents read before they work: a standard MCP server a
 ## Where things are
 
 - `server/`: all of the code. The README lists what each file does. `cli.js` is the only entry point.
-- `.claude-plugin/`, `.mcp.json`, `hooks/hooks.json`: the Claude Code packaging. It only starts the MCP server and gives the card at the start of a session. All guidance for agents is in `server/mcp.js` (the instructions, the tool descriptions, the prompts) and in `GUIDE` in `server/context.js`, so that each client gets the same.
+- `.claude-plugin/`, `.mcp.json`, `hooks/hooks.json`: the Claude Code packaging. It only starts the MCP server and gives the card at the start of a session. All guidance for agents is in `server/mcp.js` (the instructions and the tool descriptions) and in `GUIDE` in `server/context.js`, so that each client gets the same.
 - `test/bearings.test.js`: all of the tests. They make temporary git repositories and set `BEARINGS_HOME`.
 
 ## Rules

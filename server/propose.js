@@ -67,11 +67,13 @@ function fileFor(at, change, cwd) {
     const applies = change.applies_to?.length ? change.applies_to.map(one).join(', ') : 'all';
     return { folder: 'notes', id: one(change.note).toLowerCase(), text: format({ title: one(change.title), applies_to: applies }, String(change.body ?? '')) };
   }
-  const origin = cwd && originOf(cwd);
-  const here = origin ? { key: repoKey(origin), base: baseOf(cwd) } : null;
-  const wanted = one(change.card).toLowerCase();
+  // the working copy that the card describes: its own "path", or the folder of the session
+  const dir = change.path ?? cwd;
+  const origin = dir && originOf(dir);
+  const here = origin ? { key: repoKey(origin), base: baseOf(dir), top: topOf(dir) } : null;
+  const wanted = one(change.card ?? (change.path ? '.' : '')).toLowerCase();
   if (!wanted) throw new Error('Each change needs "card" or "note".');
-  if (wanted === '.' && !here) throw new Error('card "." needs cwd to be a git repository with an origin remote.');
+  if (wanted === '.' && !here) throw new Error(`${dir} is not a git repository with an origin remote, so it cannot have a card.`);
 
   const key = wanted === '.' ? here.key : repoKey(change.repo);
   const old = at.repos.find((card) => (wanted !== '.' && card.id === wanted) || (key && card.key === key));
@@ -82,17 +84,22 @@ function fileFor(at, change, cwd) {
   const id = old?.id ?? (wanted !== '.' ? wanted : at.repos.some((card) => card.id === name) ? `${owner}-${name}` : name);
   const body = String(change.body ?? old?.body ?? '');
   if (here?.key === repo) {
-    const top = topOf(cwd);
-    const missing = citedFiles(linksIn(body)).filter((file) => !fs.existsSync(path.join(top, file)));
-    if (missing.length) throw new Error(`Not saved. The card gives proof in files that are not in the repo: ${missing.join(', ')}. Correct the path, or leave the brackets out.`);
+    const missing = citedFiles(linksIn(body)).filter((file) => !fs.existsSync(path.join(here.top, file)));
+    if (missing.length) throw new Error(`Not saved. The card of ${id} gives proof in files that are not in its repo: ${missing.join(', ')}. Correct the path, or leave the brackets out.`);
   }
   const checked = change.verified && here?.key === repo ? here.base : old?.meta.checked;
-  return { folder: 'repos', id, text: format({ repo, purpose: one(change.purpose) || old?.meta.purpose, checked }, body) };
+  return { folder: 'repos', id, repo, text: format({ repo, purpose: one(change.purpose) || old?.meta.purpose, checked }, body) };
 }
 
 function write(root, changes, cwd) {
   const at = load(root);
-  const files = changes.map((change) => fileFor(at, change, cwd));
+  const files = [];
+  for (const change of changes) {
+    const file = fileFor(at, change, cwd);
+    files.push(file);
+    // a later card of the same call must not take the id of this one
+    if (file.repo && !at.repos.some((card) => card.id === file.id)) at.repos.push({ id: file.id, key: file.repo, meta: {}, body: '', uses: [], provides: [] });
+  }
   const bad = files.flatMap(({ folder, id, text }) => problems(folder, id, text).map((problem) => `${folder}/${id}.md: ${problem}`));
   if (bad.length) throw new Error(`Not saved.\n${bad.join('\n')}`);
   for (const { folder, id, text } of files) {
