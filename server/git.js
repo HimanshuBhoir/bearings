@@ -9,8 +9,13 @@ const options = (cwd, timeout) => ({
   env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
 });
 
-export const git = (cwd, args, timeout = 60_000) =>
-  execFileSync('git', args, { ...options(cwd, timeout), stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+export function git(cwd, args, timeout = 60_000) {
+  try {
+    return execFileSync('git', args, { ...options(cwd, timeout), stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  } catch (error) {
+    throw new Error(`git ${args[0]} did not work: ${String(error.stderr ?? '').trim().slice(-600) || error.message}`);
+  }
+}
 
 export const tryGit = (cwd, args, timeout) => {
   try {
@@ -40,9 +45,13 @@ const tipOf = (cwd) => (ok(cwd, ['rev-parse', '--verify', '--quiet', 'origin/HEA
 // the newest commit of the default branch that this working copy holds
 export const baseOf = (cwd) => tryGit(cwd, ['merge-base', 'HEAD', tipOf(cwd)]);
 
-export function commitsSince(cwd, sha) {
-  const count = tryGit(cwd, ['rev-list', '--count', `${sha}..origin/HEAD`]) ?? tryGit(cwd, ['rev-list', '--count', `${sha}..HEAD`]);
-  return count === null ? null : Number(count);
+export const topOf = (cwd) => tryGit(cwd, ['rev-parse', '--show-toplevel']);
+
+// which of these files changed on the default branch after the commit; null when git cannot tell
+export function changedSince(cwd, sha, files) {
+  const diff = (tip) => tryGit(cwd, ['diff', '--name-only', `${sha}..${tip}`, '--', ...files.map((file) => `:(top)${file}`)]);
+  const changed = diff('origin/HEAD') ?? diff('HEAD');
+  return changed === null ? null : changed.split('\n').filter(Boolean);
 }
 
 export async function remoteTip(key) {

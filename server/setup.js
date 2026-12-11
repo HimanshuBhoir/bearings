@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git, originOf, repoKey, tryGit } from './git.js';
 import { reviewOf } from './propose.js';
-import { home, load, mapDir, useMap } from './store.js';
+import { FORMAT, home, load, mapDir, useMap } from './store.js';
 
 const BLANK = /^(?:readme(?:\.md)?|licen[sc]e(?:\.md|\.txt)?|\.gitignore)$/i;
 
@@ -11,7 +11,7 @@ const readme = (name) => `# The ${name} map
 A map of our repos for coding agents, made with [bearings](https://github.com/HimanshuBhoir/bearings).
 Agents read it before they work. They can only propose a change; a person reviews it.
 
-- \`repos/<id>.md\`: one card for each repo. It says what the repo is for, what is not obvious in its code, and what it connects to.
+- \`repos/<id>.md\`: one card for each repo. It says what the repo is for and what it connects to. People add what is not obvious in its code.
 - \`notes/<id>.md\`: rules, definitions and traps that hold for more than one repo.
 - \`bearings.json\`: the name of the map, and \`review\`: \`pr\` (each change is a pull request) or \`direct\`.
 
@@ -32,7 +32,7 @@ checked: 3f2a91c0d1e5b7a9c2f4e6a8b0d2c4e6f8a0b1c3
 - orders-db (db): reads and writes the orders table [src/db.ts:12]
 \`\`\`
 
-\`checked\` is the commit of the repo that the card was compared with. When the repo has newer commits, the card is stale.
+\`checked\` is the commit of the repo that the card was compared with. When a file that the card gives as proof changes after that commit, the agent is told to check the card again.
 
 A connection is one line: \`- <card id or system> (<http|event|package|db|other>): <what> [<file>:<line>]\`.
 
@@ -57,7 +57,7 @@ Every amount is an integer number of cents. A float caused a rounding error in r
 `;
 
 function start(dir, name, review = 'pr') {
-  fs.writeFileSync(path.join(dir, 'bearings.json'), `${JSON.stringify({ name, review }, null, 2)}\n`);
+  fs.writeFileSync(path.join(dir, 'bearings.json'), `${JSON.stringify({ format: FORMAT, name, review }, null, 2)}\n`);
   if (!fs.existsSync(path.join(dir, 'README.md'))) fs.writeFileSync(path.join(dir, 'README.md'), readme(name));
   git(dir, ['add', '-A']);
   git(dir, ['commit', '--quiet', '-m', 'Start the bearings map']);

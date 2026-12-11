@@ -5,7 +5,9 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { problems } from './check.js';
 import { brief, context, found, status } from './context.js';
+import { tryGit } from './git.js';
 import { serve } from './mcp.js';
+import { hasReviewRefs, pending } from './propose.js';
 import { info, init } from './setup.js';
 import { load } from './store.js';
 
@@ -32,32 +34,40 @@ function fail(message) {
 
 const map = () => load() ?? fail('bearings is not set up. Run: bearings init [url]');
 
-// pulls what the team merged, at most every 15 minutes, without making the session wait
+// Brings what the team merged. While a change is in review, the session waits for the pull, so that it starts
+// with the result of a merge. At other times the pull runs in the background, at most every 15 minutes.
 function refresh(kb) {
   const dotGit = path.join(kb.dir, '.git');
   let age = Infinity;
   try {
-    if (!fs.readFileSync(path.join(dotGit, 'config'), 'utf8').includes('[remote "origin"]')) return;
+    if (!fs.readFileSync(path.join(dotGit, 'config'), 'utf8').includes('[remote "origin"]')) return kb;
     age = Date.now() - fs.statSync(path.join(dotGit, 'FETCH_HEAD')).mtimeMs;
   } catch {}
-  if (age < 15 * 60_000) return;
+  const pull = ['pull', '--ff-only', '--prune', '--quiet'];
+  if (age > 60_000 && hasReviewRefs(kb.dir) && pending(kb).length) {
+    tryGit(kb.dir, pull, 6000);
+    return load();
+  }
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
-  spawn('git', ['pull', '--ff-only', '--prune', '--quiet'], { cwd: kb.dir, env, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  if (age > 15 * 60_000) spawn('git', pull, { cwd: kb.dir, env, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  return kb;
 }
 
 const commands = {
   help: () => console.log(USAGE),
   mcp: () => serve(),
   hook() {
-    let cwd = process.cwd();
+    // a problem with the map must never disturb the start of a session
     try {
-      cwd = JSON.parse(fs.readFileSync(0, 'utf8')).cwd || cwd;
+      let cwd = process.cwd();
+      try {
+        cwd = JSON.parse(fs.readFileSync(0, 'utf8')).cwd || cwd;
+      } catch {}
+      const kb = load();
+      if (!kb) return;
+      const text = brief(refresh(kb), cwd);
+      if (text) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } }));
     } catch {}
-    const kb = load();
-    if (!kb) return;
-    refresh(kb);
-    const text = brief(kb, cwd);
-    if (text) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } }));
   },
   init: () => console.log(JSON.stringify(init({ url: args[0], name: flags.name, review: flags.review }), null, 2)),
   info: () => console.log(JSON.stringify(info(), null, 2)),

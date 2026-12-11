@@ -49,10 +49,12 @@ export const format = (meta, body) =>
     .map(([key, value]) => `${key}: ${quote(value)}`)
     .join('\n')}\n---\n\n${body.trim()}\n`;
 
+export const FORMAT = 1;
+
 const LINK = /^[-*]\s+`?([^\s`(]+)`?\s+\(([\w-]+)\):\s*(.*?)(?:\s*\[([^\]]*)\])?\s*$/;
 
 // "- payments-worker (event): publishes order.created [src/events.ts:41]" under "## Connects to"
-function linksIn(body) {
+export function linksIn(body) {
   const links = [];
   let inside = false;
   for (const line of body.split(/\r?\n/)) {
@@ -64,6 +66,9 @@ function linksIn(body) {
   }
   return links;
 }
+
+// the files that the connections give as proof, without the line number
+export const citedFiles = (links) => [...new Set(links.map((link) => link.evidence.replace(/:[\d\s,-]+$/, '').trim()).filter(Boolean))];
 
 function read(dir, folder) {
   let names = [];
@@ -79,6 +84,7 @@ function read(dir, folder) {
 export function load(dir = mapDir()) {
   const settings = dir && readJson(path.join(dir, 'bearings.json'));
   if (!settings) return null;
+  if (settings.format > FORMAT) throw new Error(`This map uses format ${settings.format} and this version of bearings reads format ${FORMAT}. Update the bearings plugin.`);
   return {
     dir,
     name: settings.name ?? 'team',

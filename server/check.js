@@ -32,7 +32,7 @@ export function problems(folder, id, text) {
   if (folder === 'repos' && !meta.repo) found.push('a card needs "repo"');
   if (folder === 'repos' && !meta.purpose) found.push('a card needs "purpose"');
   if (folder === 'notes' && !meta.title) found.push('a note needs "title"');
-  if (!body) found.push('the body is empty');
+  if (folder === 'notes' && !body) found.push('the body is empty');
   if (text.length > LIMIT) found.push(`it has ${text.length} characters and the limit is ${LIMIT}; keep only what the code does not show`);
   return [...found, ...scan(text).map((thing) => `it holds ${thing}`)];
 }

@@ -10,5 +10,27 @@
   },
   "scripts": {
     "test": "node --test"
-  }
+  },
+  "bin": {
+    "bearings": "server/cli.js"
+  },
+  "files": [
+    "server",
+    ".claude-plugin/plugin.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HimanshuBhoir/bearings.git"
+  },
+  "keywords": [
+    "mcp",
+    "coding-agents",
+    "multi-repo",
+    "context",
+    "knowledge",
+    "claude-code"
+  ],
+  "author": "Himanshu Bhoir (https://thehimu.com)"
 }

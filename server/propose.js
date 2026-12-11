@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { problems } from './check.js';
-import { baseOf, git, ok, originOf, repoKey, tryGit } from './git.js';
-import { format, load } from './store.js';
+import { baseOf, git, ok, originOf, repoKey, topOf, tryGit } from './git.js';
+import { citedFiles, format, linksIn, load } from './store.js';
 
 const one = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'change';
@@ -24,11 +24,10 @@ export function reviewOf(kb) {
   return kb.review === 'direct' ? `Changes are pushed straight to ${where}.` : `Each change goes to ${where} for review.`;
 }
 
-// the page that opens a pull request (GitHub) or a merge request (GitLab) for a pushed branch
-export function requestUrl(remote, branch, main, title, body) {
+// the page that opens a pull request (GitHub) or a merge request (GitLab) for a pushed branch; the host takes the title and the text from the commit
+export function requestUrl(remote, branch, main) {
   const [host, repo] = web(remote) ?? [];
-  if (host?.includes('github'))
-    return `https://${host}/${repo}/compare/${main}...${branch}?expand=1&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body.slice(0, 1500))}`;
+  if (host?.includes('github')) return `https://${host}/${repo}/compare/${main}...${branch}?expand=1`;
   if (host?.includes('gitlab')) return `https://${host}/${repo}/-/merge_requests/new?merge_request%5Bsource_branch%5D=${encodeURIComponent(branch)}`;
   return null;
 }
@@ -42,8 +41,11 @@ function openRequest(dir, remote, branch, main, title, body) {
       return { url: out.trim().split(/\s+/).pop(), opened: true };
     } catch {}
   }
-  return { url: requestUrl(remote, branch, main, title, body), opened: false };
+  return { url: requestUrl(remote, branch, main), opened: false };
 }
+
+// true when the map has, or had, branches in review; it needs no git call
+export const hasReviewRefs = (dir) => fs.existsSync(path.join(dir, '.git', 'refs', 'remotes', 'origin', 'bearings'));
 
 // branches that wait for review: a branch counts until the main branch holds the same files
 export function pending(kb) {
@@ -54,12 +56,10 @@ export function pending(kb) {
     .split('\n')
     .map((line) => {
       const [ref, title] = line.split('\t');
-      return { ref, branch: ref.replace(/^origin\//, ''), title };
+      const paths = (tryGit(kb.dir, ['diff', '--name-only', `${main}...${ref}`]) ?? '').split('\n').filter(Boolean);
+      return { ref, branch: ref.replace(/^origin\//, ''), title, paths };
     })
-    .filter(({ ref }) => {
-      const paths = tryGit(kb.dir, ['diff', '--name-only', `${main}...${ref}`]);
-      return paths && !ok(kb.dir, ['diff', '--quiet', main, ref, '--', ...paths.split('\n')]);
-    });
+    .filter(({ ref, paths }) => paths.length && !ok(kb.dir, ['diff', '--quiet', main, ref, '--', ...paths]));
 }
 
 function fileFor(at, change, cwd) {
@@ -80,12 +80,14 @@ function fileFor(at, change, cwd) {
 
   const [name, owner] = repo.split('/').reverse();
   const id = old?.id ?? (wanted !== '.' ? wanted : at.repos.some((card) => card.id === name) ? `${owner}-${name}` : name);
+  const body = String(change.body ?? old?.body ?? '');
+  if (here?.key === repo) {
+    const top = topOf(cwd);
+    const missing = citedFiles(linksIn(body)).filter((file) => !fs.existsSync(path.join(top, file)));
+    if (missing.length) throw new Error(`Not saved. The card gives proof in files that are not in the repo: ${missing.join(', ')}. Correct the path, or leave the brackets out.`);
+  }
   const checked = change.verified && here?.key === repo ? here.base : old?.meta.checked;
-  return {
-    folder: 'repos',
-    id,
-    text: format({ repo, purpose: one(change.purpose) || old?.meta.purpose, checked }, String(change.body ?? old?.body ?? '')),
-  };
+  return { folder: 'repos', id, text: format({ repo, purpose: one(change.purpose) || old?.meta.purpose, checked }, body) };
 }
 
 function write(root, changes, cwd) {
@@ -128,6 +130,9 @@ export function propose(kb, { title, reason, cwd, changes }) {
       if (origin) git(root, ['push', '--quiet', 'origin', `HEAD:${main}`]);
       return `Saved on the map${origin ? ' and pushed' : ''}: ${paths.join(', ')}.`;
     }
+    // the same change can come twice: an agent tries again, or two sessions find the same thing
+    const same = pending(kb).find((change) => ok(root, ['diff', '--quiet', change.ref, 'HEAD', '--', ...paths]));
+    if (same) return `This change is already in review, on branch ${same.branch}. ${requestUrl(origin, same.branch, main) ?? ''}`.trim();
     const branch = `bearings/${slug(subject)}-${Date.now().toString(36)}`;
     git(root, ['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`]);
     tryGit(kb.dir, ['fetch', '--quiet', 'origin']);
@@ -140,8 +145,11 @@ export function propose(kb, { title, reason, cwd, changes }) {
     return `${next}\nThe map changes when a person merges it. Files: ${paths.join(', ')}.`;
   } finally {
     if (!direct) {
+      // Windows can hold the folder for a moment; that must not turn a change that is pushed into an error
       tryGit(kb.dir, ['worktree', 'remove', '--force', root]);
-      fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+      try {
+        fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      } catch {}
     }
   }
 }

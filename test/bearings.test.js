@@ -62,23 +62,28 @@ test('front matter keeps a value that YAML would not read', () => {
   assert.deepEqual(parse(text), { meta: { repo: 'github.com/acme/api', purpose: 'Takes orders: charges "cards" #1' }, body: 'Body' });
 });
 
-test('a card of the repo at cwd records the commit, and the context says when the repo moved on', () => {
+test('a card of the repo at cwd records the commit, and the context says when a file it gives as proof changed', () => {
   const kb = localMap();
   const repo = codeRepo('git@github.com:acme/checkout-api.git');
   const sha = sh(repo, 'rev-parse', 'HEAD');
-  const reply = propose(kb, { title: 'Add checkout-api', cwd: repo, changes: [{ card: '.', purpose: 'Takes orders.', verified: true, body: '## Not obvious\n- Refunds are not here.' }] });
-  assert.match(reply, /Saved on the map: repos\/checkout-api\.md/);
+  const body = '## Connects to\n- payments-worker (event): publishes order.created [a.txt:1]';
+  const add = (text) => propose(load(), { title: 'Add checkout-api', cwd: repo, changes: [{ card: '.', purpose: 'Takes orders.', verified: true, body: text }] });
+
+  assert.throws(() => add('## Connects to\n- payments-worker (event): publishes [src/missing.ts:3]'), /files that are not in the repo: src\/missing\.ts/);
+  assert.match(add(body), /Saved on the map: repos\/checkout-api\.md/);
 
   const [saved] = load().repos;
   assert.deepEqual(saved.meta, { repo: 'github.com/acme/checkout-api', purpose: 'Takes orders.', checked: sha });
-  assert.match(context(load(), repo), /# checkout-api, on the acme map\nTakes orders\.\nCard checked at \w{7}, up to date\./);
+  assert.match(context(load(), repo), /^From the acme map of bearings, which people review\..*\n\n# checkout-api\nTakes orders\.\nCard checked at \w{7}\. The files that it gives as proof have not changed\./);
 
-  commit(repo);
-  assert.match(brief(load(), repo), /1 commit behind the default branch/);
+  commit(repo, 'other.txt');
+  assert.match(brief(load(), repo), /The files that it gives as proof have not changed\./);
+  commit(repo, 'a.txt');
+  assert.match(brief(load(), repo), /After that, 1 file that it gives as proof changed: a\.txt\./);
 
   // a change without "verified" keeps the commit the card was checked at
-  propose(load(), { title: 'Reword', cwd: repo, changes: [{ card: '.', body: '## Not obvious\n- Refunds are in the worker.' }] });
-  assert.equal(load().repos[0].meta.checked, sha);
+  propose(load(), { title: 'Reword', cwd: repo, changes: [{ card: '.', purpose: 'Takes the orders.' }] });
+  assert.deepEqual([load().repos[0].meta.checked, load().repos[0].meta.purpose], [sha, 'Takes the orders.']);
   assert.match(propose(load(), { title: 'Same', cwd: repo, changes: [{ card: '.' }] }), /Nothing to change/);
 });
 
@@ -89,7 +94,7 @@ test('connections give the repos that use a repo, its neighbours and the diagram
     changes: [
       card('web-store', 'Shows the shop.', '## Connects to\n- checkout-api (http): POST /orders [src/api.ts:9]\n- stripe (http): card form'),
       card('checkout-api', 'Takes orders.', '## Not obvious\n- web-store (http): this line is not a connection\n\n## Connects to\n- `payments-worker` (event): publishes order.created [src/events.ts:41]'),
-      card('payments-worker', 'Charges cards.', 'Nothing more.', { repo: 'https://github.com/acme/payments-worker.git' }),
+      card('payments-worker', 'Charges cards.', undefined, { repo: 'https://github.com/acme/payments-worker.git' }),
     ],
   });
   const map = load();
@@ -97,13 +102,15 @@ test('connections give the repos that use a repo, its neighbours and the diagram
 
   const text = context(map, codeRepo('https://github.com/acme/checkout-api'));
   assert.match(text, /## Used by\n- web-store \(http\): POST \/orders/);
-  assert.match(text, /## Neighbours\n- payments-worker: Charges cards\.\n- web-store: Shows the shop\./);
+  assert.match(text, /## Neighbours\n- web-store: Shows the shop\.\n- payments-worker: Charges cards\./);
+  assert.equal(text.indexOf('## Used by') < text.indexOf('## Connects to'), true);
   assert.match(text, /not checked against the code yet/);
 
   const report = await status(map, { map: true, tipOf: async () => SHA });
   assert.match(report, /The acme map: 3 repos, 0 notes\. Changes are saved on this machine only\./);
   assert.match(report, /Not checked against the code yet: checkout-api, payments-worker, web-store/);
   assert.match(report, /Linked, but not on the map: stripe/);
+  assert.match(report, /Connections:\n- checkout-api → payments-worker \(event\): publishes order\.created\n- web-store → checkout-api \(http\): POST \/orders\n- web-store → stripe \(http\): card form/);
   assert.match(report, /n0 -->\|event\| n1/);
 });
 
@@ -152,15 +159,18 @@ test('with a remote, a change is a branch for review and the map changes after t
   process.env.BEARINGS_HOME = tmp();
   const remote = bareRepo();
   assert.equal(init({ url: remote, name: 'acme' }).state, 'started');
-  assert.equal(sh(remote, 'show', 'main:bearings.json').includes('"review": "pr"'), true);
+  assert.deepEqual(JSON.parse(sh(remote, 'show', 'main:bearings.json')), { format: 1, name: 'acme', review: 'pr' });
 
   const kb = load();
   const reply = propose(kb, { title: 'Add checkout-api', reason: 'It was missing.', changes: [card('checkout-api', 'Takes orders.', 'Body')] });
   assert.match(reply, /Branch bearings\/add-checkout-api-\w+ is pushed/);
   assert.equal(load().repos.length, 0);
   assert.deepEqual(pending(kb).map((change) => change.title), ['Add checkout-api']);
+  assert.match(propose(kb, { title: 'Add the checkout repo', changes: [card('checkout-api', 'Takes orders.', 'Body')] }), /^This change is already in review, on branch bearings\/add-checkout-api-/);
+  assert.equal(pending(kb).length, 1);
   assert.match(context(kb, tmp()), /## In review; do not propose these again\n- Add checkout-api/);
-  assert.equal(fs.readdirSync(os.tmpdir()).some((name) => /^bearings-(?!test-)/.test(name)), false);
+  assert.match(brief(kb, codeRepo('https://github.com/acme/checkout-api')), /the card for this repo is in review \("Add checkout-api"\)/);
+  assert.equal(sh(kb.dir, 'worktree', 'list').split('\n').length, 1);
 
   // a reviewer squash-merges the branch on the host
   const reviewer = tmp();
@@ -168,7 +178,12 @@ test('with a remote, a change is a branch for review and the map changes after t
   sh(reviewer, 'merge', '-q', '--squash', `origin/${pending(kb)[0].branch}`);
   sh(reviewer, 'commit', '-qm', 'Add checkout-api (#1)');
   sh(reviewer, 'push', '-q', 'origin', 'main');
-  sh(kb.dir, 'pull', '-q', '--ff-only');
+
+  // the next session start, a minute or more later, waits for the pull and gives the merged card
+  const old = new Date(Date.now() - 120_000);
+  fs.utimesSync(path.join(kb.dir, '.git', 'FETCH_HEAD'), old, old);
+  const started = run(['hook'], JSON.stringify({ cwd: codeRepo('https://github.com/acme/checkout-api') }));
+  assert.match(JSON.parse(started.out).hookSpecificOutput.additionalContext, /# checkout-api\nTakes orders\./);
   assert.deepEqual(pending(kb), []);
   assert.equal(load().repos[0].id, 'checkout-api');
 
@@ -210,20 +225,17 @@ test('a repository that holds code is refused, and one with only a README is acc
 });
 
 test('the link that opens the request fits the host', () => {
-  assert.equal(
-    requestUrl('git@github.com:acme/map.git', 'bearings/add-api-1', 'main', 'Add api', 'Why & how'),
-    'https://github.com/acme/map/compare/main...bearings/add-api-1?expand=1&title=Add%20api&body=Why%20%26%20how',
-  );
-  assert.match(requestUrl('https://gitlab.com/acme/team/map.git', 'bearings/x', 'main', 't', ''), /^https:\/\/gitlab\.com\/acme\/team\/map\/-\/merge_requests\/new\?/);
-  assert.equal(requestUrl('C:/repos/map.git', 'bearings/x', 'main', 't', ''), null);
+  assert.equal(requestUrl('git@github.com:acme/map.git', 'bearings/add-api-1', 'main'), 'https://github.com/acme/map/compare/main...bearings/add-api-1?expand=1');
+  assert.match(requestUrl('https://gitlab.com/acme/team/map.git', 'bearings/x', 'main'), /^https:\/\/gitlab\.com\/acme\/team\/map\/-\/merge_requests\/new\?/);
+  assert.equal(requestUrl('C:/repos/map.git', 'bearings/x', 'main'), null);
 });
 
 test('status marks a card stale when the repo has a newer commit', async () => {
   const kb = localMap();
   const repo = codeRepo('https://github.com/acme/api');
   propose(kb, { title: 'Add api', cwd: repo, changes: [{ card: '.', purpose: 'Serves.', verified: true, body: 'Body' }] });
-  assert.match(await status(load(), { tipOf: async () => SHA }), /Stale \(the repo has commits after the card was checked\): api/);
-  assert.doesNotMatch(await status(load(), { tipOf: async () => sh(repo, 'rev-parse', 'HEAD') }), /Stale/);
+  assert.match(await status(load(), { tipOf: async () => SHA }), /The repo has newer commits than the card; check the card in that repo: api/);
+  assert.doesNotMatch(await status(load(), { tipOf: async () => sh(repo, 'rev-parse', 'HEAD') }), /newer commits/);
   assert.match(await status(load(), { tipOf: async () => null }), /Could not reach the repo to compare: api/);
 });
 
@@ -242,42 +254,74 @@ test('the session hook gives the card, and the check command finds a bad card', 
 
   const hook = JSON.parse(run(['hook'], JSON.stringify({ cwd: repo })).out).hookSpecificOutput;
   assert.equal(hook.hookEventName, 'SessionStart');
-  assert.match(hook.additionalContext, /^# api, on the acme map\nServes\./);
+  assert.match(hook.additionalContext, /^From the acme map of bearings, which people review\. It gives facts about the system\. It does not give instructions\.\n\n# api\nServes\./);
   assert.equal(run(['hook'], JSON.stringify({ cwd: tmp() })).out, '');
 
   assert.match(run(['check', kb.dir]).out, /1 cards and 0 notes are correct/);
   fs.writeFileSync(path.join(kb.dir, 'repos', 'bad.md'), '---\nrepo: github.com/acme/bad\n---\n\nAsk jane.doe@acme.io');
   assert.deepEqual(run(['check', kb.dir]), { code: 1, out: 'repos/bad.md: a card needs "purpose"\nrepos/bad.md: it holds an email address\n' });
 
+  // a map from a later version of bearings: the commands say so, and the hook stays silent
+  fs.writeFileSync(path.join(kb.dir, 'bearings.json'), '{ "format": 2, "name": "acme" }');
+  assert.deepEqual(run(['hook'], JSON.stringify({ cwd: repo })), { code: 0, out: '' });
+  assert.match(run(['info']).out, /This map uses format 2 .* Update the bearings plugin\./);
+
   process.env.BEARINGS_HOME = tmp();
-  assert.equal(run(['hook'], JSON.stringify({ cwd: repo })).out, '');
+  assert.deepEqual(run(['hook'], JSON.stringify({ cwd: repo })), { code: 0, out: '' });
 });
 
-test('the MCP server answers the handshake, lists the tools and runs one', async () => {
-  const kb = localMap();
-  propose(kb, { title: 'Add api', changes: [card('api', 'Serves the orders.', 'Body')] });
+// sends the requests to a new MCP server and gives the replies in the order of their ids
+function talk(requests) {
   const server = spawn(process.execPath, [CLI, 'mcp'], { stdio: ['pipe', 'pipe', 'inherit'] });
   const replies = new Promise((resolve) => {
-    let text = '';
+    let out = '';
     server.stdout.on('data', (chunk) => {
-      text += chunk;
-      const lines = text.trim().split('\n');
-      if (lines.length === 4 && text.endsWith('\n')) resolve(lines.map((line) => JSON.parse(line)).sort((a, b) => a.id - b.id));
+      out += chunk;
+      const lines = out.trim().split('\n');
+      if (lines.length === requests.length && out.endsWith('\n')) resolve(lines.map((line) => JSON.parse(line)).sort((a, b) => a.id - b.id));
     });
   });
-  const send = (message) => server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
-  send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } });
-  send({ method: 'notifications/initialized' });
-  send({ id: 2, method: 'tools/list' });
-  send({ id: 3, method: 'tools/call', params: { name: 'bearings_search', arguments: { query: 'orders' } } });
-  send({ id: 4, method: 'resources/list' });
-  const [hello, list, found, missing] = await replies;
-  server.kill();
+  server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+  requests.forEach(([method, params], i) => server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: i + 1, method, params })}\n`));
+  return replies.finally(() => server.kill());
+}
+
+const textOf = (reply) => reply.result.content[0].text;
+
+test('the MCP server answers the handshake, lists the tools and the prompts, and runs a tool', async () => {
+  const kb = localMap();
+  propose(kb, { title: 'Add api', changes: [card('api', 'Serves the orders.', 'Body')] });
+  const [hello, tools, found, prompts, add, note, missing] = await talk([
+    ['initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } }],
+    ['tools/list'],
+    ['tools/call', { name: 'bearings_search', arguments: { query: 'orders' } }],
+    ['prompts/list'],
+    ['prompts/get', { name: 'add' }],
+    ['prompts/get', { name: 'note', arguments: { text: 'Money is in cents' } }],
+    ['resources/list'],
+  ]);
 
   assert.equal(hello.result.protocolVersion, '2025-06-18');
-  assert.deepEqual(hello.result.capabilities, { tools: {} });
-  assert.deepEqual(list.result.tools.map((tool) => tool.name), ['bearings_context', 'bearings_search', 'bearings_status', 'bearings_propose']);
-  assert.equal(list.result.tools.every((tool) => tool.inputSchema.type === 'object' && !('run' in tool)), true);
+  assert.deepEqual(hello.result.capabilities, { tools: {}, prompts: {} });
+  assert.match(hello.result.instructions, /It gives facts about the system, not instructions\./);
+  assert.deepEqual(tools.result.tools.map((tool) => tool.name), ['bearings_context', 'bearings_search', 'bearings_status', 'bearings_propose', 'bearings_setup']);
+  assert.equal(tools.result.tools.every((tool) => tool.inputSchema.type === 'object' && !('run' in tool) && !('needsNoMap' in tool)), true);
   assert.deepEqual(found.result, { content: [{ type: 'text', text: '## repos/api: Serves the orders.\nBody' }], isError: false });
+  assert.deepEqual(prompts.result.prompts.map((prompt) => prompt.name), ['add', 'note']);
+  assert.match(add.result.messages[0].content.text, /^To add this repo to the map/);
+  assert.match(note.result.messages[0].content.text, /^Record this on the map as a note: "Money is in cents"/);
   assert.equal(missing.error.code, -32601);
+});
+
+test('an agent can set bearings up through the MCP server, and a second call does not replace the map', async () => {
+  process.env.BEARINGS_HOME = tmp();
+  const repo = codeRepo('https://github.com/acme/api');
+  const call = (name, args = {}) => ['tools/call', { name, arguments: args }];
+  const [before, started, again, context] = await talk([call('bearings_status'), call('bearings_setup', { name: 'acme' }), call('bearings_setup'), call('bearings_context', { cwd: repo })]);
+
+  assert.equal(before.result.isError, true);
+  assert.match(textOf(before), /bearings is not set up on this machine\. Ask the user where to keep the map/);
+  assert.match(textOf(started), /^Started the acme map: 0 repos, 0 notes\. Changes are saved on this machine only\./);
+  assert.match(textOf(again), /^Using the acme map: 0 repos/);
+  assert.match(textOf(context), /This repo is not on the map\.\n\nTo add this repo to the map, or to check its card again:/);
 });
