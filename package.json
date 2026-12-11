@@ -1,0 +1,14 @@
+{
+  "name": "bearings",
+  "version": "0.1.0",
+  "description": "A map of your repos that coding agents read before they work. Kept in git, reviewed in pull requests.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

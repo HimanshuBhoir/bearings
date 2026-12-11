@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "bearings": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/cli.js", "mcp"]
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "bearings",
+  "version": "0.1.0",
+  "description": "A map of your repos that coding agents read before they work: what each repo is for, how the repos connect, and your team's notes. Kept in git, reviewed in pull requests.",
+  "author": { "name": "Himanshu Bhoir", "url": "https://thehimu.com" },
+  "homepage": "https://github.com/HimanshuBhoir/bearings",
+  "repository": "https://github.com/HimanshuBhoir/bearings",
+  "license": "MIT",
+  "keywords": ["context", "knowledge", "mcp", "multi-repo", "architecture", "team"]
+}

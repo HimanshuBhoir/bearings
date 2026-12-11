@@ -1,0 +1,11 @@
+{
+  "name": "bearings",
+  "owner": { "name": "Himanshu Bhoir" },
+  "plugins": [
+    {
+      "name": "bearings",
+      "source": "./",
+      "description": "A map of your repos that coding agents read before they work. Kept in git, reviewed in pull requests."
+    }
+  ]
+}
