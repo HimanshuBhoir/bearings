@@ -1,0 +1,83 @@
+server/propose.js
+  s_843023570a20a3::t_3857278572ecd4 1-49,52,54-147
+  s_843023570a20a3::t_32cb689d7a5780 50-51,53
+commands/setup.md
+  s_843023570a20a3::t_42b9464b43d383 1-25
+server/store.js
+  s_843023570a20a3::t_02f965c580ae6a 1-107
+commands/status.md
+  s_843023570a20a3::t_b63e7842ba66dd 1-13
+agents/repo-reader.md
+  s_843023570a20a3::t_253f09550b475a 1-21
+server/context.js
+  s_843023570a20a3::t_8617b2612b7a4a 30
+  s_843023570a20a3::t_5fd013c63478c3 66
+  s_843023570a20a3::t_5a1b09e6da96a1 4
+  s_843023570a20a3::t_98c3b75b8e88ad 42-43,45-48,56-59
+  s_843023570a20a3::t_27423587360e6f 1-3,5-18,20-29,31-41,44,49-55,60-65,67-94
+  s_843023570a20a3::t_c79162a5007f27 19
+server/git.js
+  s_843023570a20a3::t_9d0303a965f449 1-55
+server/setup.js
+  s_843023570a20a3::t_955c8624cdb51f 1-106
+server/cli.js
+  s_843023570a20a3::t_7e08528b33e64b 1-36,38-39,42-82
+  s_843023570a20a3::t_58443e01da9627 37,40-41
+commands/add.md
+  s_843023570a20a3::t_26525519ee3b39 1-21
+package.json
+  s_843023570a20a3::t_f9655021d00d7f 1-14
+commands/note.md
+  s_843023570a20a3::t_b31f117a48458b 1-17
+skills/using-bearings/SKILL.md
+  s_843023570a20a3::t_5124df169dd1a8 1-23
+server/mcp.js
+  s_843023570a20a3::t_66efd7a20fd4ac 1-126
+README.md
+  s_843023570a20a3::t_a7ebf237079a5d 13
+  s_843023570a20a3::t_30ff5dd505994c 10-12
+  s_843023570a20a3::t_746631f67493d6 14-16
+  s_843023570a20a3::t_c74d172cf545d8 1-9,17-185
+server/search.js
+  s_843023570a20a3::t_e23018f7b58cf2 1-34
+server/check.js
+  s_843023570a20a3::t_08ef549e01e572 1-38
+test/bearings.test.js
+  s_843023570a20a3::t_45b9e0df9223d6 281
+  s_843023570a20a3::t_3d81e21f2c99c2 1-264,266-280,282-283
+  s_843023570a20a3::t_8e4990094c31a0 265
+.claude-plugin/marketplace.json
+  s_843023570a20a3::t_39ef97b16b5c7e 1-11
+.claude-plugin/plugin.json
+  s_843023570a20a3::t_145781d3054c42 1-10
+.gitattributes
+  s_843023570a20a3::t_fa5b040bcc27ad 1
+.github/workflows/test.yml
+  s_843023570a20a3::t_85e384664fad29 1-18
+.gitignore
+  s_843023570a20a3::t_d93ec13604c51a 1-2
+.mcp.json
+  s_843023570a20a3::t_c8844284851335 1-8
+CLAUDE.md
+  s_843023570a20a3::t_1729c5e8a2c5bc 1-20
+LICENSE
+  s_843023570a20a3::t_43de01e474783c 1-21
+hooks/hooks.json
+  s_843023570a20a3::t_cb94491e3c0817 1-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "60d2d4ac198e157da2469750535dc9ceadcf3a14",
+  "prompts": {},
+  "sessions": {
+    "s_843023570a20a3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "46c5819b-8364-4cc6-b268-c80e08692044",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Himanshu Bhoir <himanshubhoir25@gmail.com>"
+    }
+  }
+}
